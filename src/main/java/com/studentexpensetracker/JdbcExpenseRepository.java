@@ -10,7 +10,9 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** JDBC-backed transaction storage. The database driver is supplied at runtime. */
 public final class JdbcExpenseRepository implements ExpenseRepository {
@@ -18,6 +20,9 @@ public final class JdbcExpenseRepository implements ExpenseRepository {
             "SELECT id,title,amount,category,expense_date,type FROM expenses ORDER BY id";
     private static final String INSERT =
             "INSERT INTO expenses(id,title,amount,category,expense_date,type) VALUES(?,?,?,?,?,?)";
+    private static final String UPDATE =
+            "UPDATE expenses SET title=?,amount=?,category=?,expense_date=?,type=? WHERE id=?";
+    private static final String DELETE_BY_ID = "DELETE FROM expenses WHERE id=?";
 
     private final Connection connection;
 
@@ -76,20 +81,47 @@ public final class JdbcExpenseRepository implements ExpenseRepository {
     public void save(List<Expense> expenses) throws IOException {
         try {
             connection.setAutoCommit(false);
-            try (Statement clear = connection.createStatement()) {
-                clear.executeUpdate("DELETE FROM expenses");
+            Set<Long> existingIds = new HashSet<>();
+            try (Statement select = connection.createStatement();
+                 ResultSet rows = select.executeQuery("SELECT id FROM expenses")) {
+                while (rows.next()) existingIds.add(rows.getLong(1));
             }
-            try (PreparedStatement insert = connection.prepareStatement(INSERT)) {
+            Set<Long> desiredIds = new HashSet<>();
+            try (PreparedStatement update = connection.prepareStatement(UPDATE);
+                 PreparedStatement insert = connection.prepareStatement(INSERT)) {
                 for (Expense expense : expenses) {
-                    insert.setLong(1, expense.getId());
-                    insert.setString(2, expense.getTitle());
-                    insert.setDouble(3, expense.getAmount());
-                    insert.setString(4, expense.getCategory());
-                    insert.setString(5, expense.getDate());
-                    insert.setString(6, expense.getType());
-                    insert.addBatch();
+                    long id = expense.getId();
+                    desiredIds.add(id);
+                    PreparedStatement statement = existingIds.contains(id) ? update : insert;
+                    if (statement == update) {
+                        update.setString(1, expense.getTitle());
+                        update.setDouble(2, expense.getAmount());
+                        update.setString(3, expense.getCategory());
+                        update.setString(4, expense.getDate());
+                        update.setString(5, expense.getType());
+                        update.setLong(6, id);
+                        update.addBatch();
+                    } else {
+                        insert.setLong(1, id);
+                        insert.setString(2, expense.getTitle());
+                        insert.setDouble(3, expense.getAmount());
+                        insert.setString(4, expense.getCategory());
+                        insert.setString(5, expense.getDate());
+                        insert.setString(6, expense.getType());
+                        insert.addBatch();
+                    }
                 }
+                update.executeBatch();
                 insert.executeBatch();
+            }
+            try (PreparedStatement delete = connection.prepareStatement(DELETE_BY_ID)) {
+                for (Long existingId : existingIds) {
+                    if (!desiredIds.contains(existingId)) {
+                        delete.setLong(1, existingId);
+                        delete.addBatch();
+                    }
+                }
+                delete.executeBatch();
             }
             connection.commit();
         } catch (SQLException e) {
@@ -98,7 +130,7 @@ public final class JdbcExpenseRepository implements ExpenseRepository {
             } catch (SQLException rollbackError) {
                 e.addSuppressed(rollbackError);
             }
-            throw new IOException("JDBC write failed.", e);
+            throw new IOException("JDBC write failed: " + e.getMessage(), e);
         } finally {
             try {
                 connection.setAutoCommit(true);

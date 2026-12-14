@@ -7,8 +7,8 @@ Campus Cash is a student-focused expense tracker. It has a React web interface a
 - Record income and expenses with a title, amount, category, and date.
 - Edit, delete, search, sort, filter, and summarize transactions.
 - View dashboard totals, category spending, budgets, reports, and savings-goal progress.
-- Import and export transaction CSV files from the web interface; the console has CSV import and export options too.
-- Store expenses in a CSV file by default, or use a JDBC database when configured.
+- Import transactions from CSV into the configured JDBC database and export JDBC transactions to CSV from the console.
+- Store transactions in MySQL through JDBC. CSV files are used only to transfer transaction data.
 - Store the web app's profile, budgets, and goals in a separate local settings file.
 
 ## How the pieces fit together
@@ -26,23 +26,22 @@ flowchart LR
         Service[ExpenseService<br/>validation, IDs, reports]
         Domain[Expense / PersonalExpense / IncomeExpense]
         Repository[ExpenseRepository]
-        CSV[CsvExpenseRepository]
         JDBC[JdbcExpenseRepository]
+        CSV[CSV import/export]
         Settings[TrackerSettingsStore<br/>profile, budgets, goals]
         Goal[SavingsGoal]
         API --> Service
         Service --> Domain
         Service --> Repository
-        Repository --> CSV
         Repository --> JDBC
         API --> Settings
         Settings --> Goal
     end
 
     Browser -->|HTTP JSON at 127.0.0.1:8080| API
-    CSV --> CSVFile[(data/expenses.csv)]
+    Main --> CSV
     Settings --> SettingsFile[(data/tracker-settings.bin)]
-    JDBC --> Database[(Optional JDBC database)]
+    JDBC --> Database[(MySQL expenses table)]
 
     Console[Main<br/>Java console] --> Service
 ```
@@ -74,10 +73,10 @@ All Java source files are in the `com.studentexpensetracker` package.
 
 | File | Responsibility and connections |
 | --- | --- |
-| `Main.java` | Console entry point. Selects CSV or JDBC storage, creates `ExpenseService`, and runs the menu for add/list/search/edit/delete, summaries, sorting, CSV import/export, and demos. |
+| `Main.java` | Console entry point. Requires JDBC storage, creates `ExpenseService`, and runs the menu for add/list/search/edit/delete, summaries, sorting, CSV import/export, and demos. |
 | `ApiServer.java` | Web entry point. Starts an HTTP server on `127.0.0.1:8080`, registers the `/api` routes, converts request data to service calls, and serializes responses. It shares `ExpenseService` for transaction work and uses `TrackerSettingsStore` for profile, budgets, and goals. |
 | `ExpenseService.java` | Core transaction service. Loads records at startup, keeps the active list in memory, assigns increasing IDs, creates the right transaction subtype, performs CRUD/search/summary operations, and saves after changes. Its public methods are synchronized because the HTTP server can handle requests on worker threads. |
-| `ExpenseRepository.java` | Storage contract used by `ExpenseService`: `load`, `save`, and optional `close`. This keeps transaction logic independent of the chosen storage. |
+| `ExpenseRepository.java` | JDBC storage contract used by `ExpenseService`: `load`, `save`, and optional `close`. |
 | `ExpenseNotFoundException.java` | Checked exception used when a requested transaction ID does not exist. The API translates it to a not-found response. |
 
 ### Transaction model and shared helpers
@@ -95,8 +94,8 @@ All Java source files are in the `com.studentexpensetracker` package.
 
 | File | Responsibility and connections |
 | --- | --- |
-| `CsvExpenseRepository.java` | Default `ExpenseRepository`. Reads and writes `id,title,amount,category,date,type` rows, including quoted CSV text, in `data/expenses.csv`. |
-| `JdbcExpenseRepository.java` | Optional `ExpenseRepository` implementation. Creates an `expenses` table if needed, loads records ordered by ID, and writes the current list inside a database transaction. A JDBC driver for the chosen database must be supplied separately; this repository does not bundle one. |
+| `CsvExpenseRepository.java` | CSV transfer helper. Reads and writes `id,title,amount,category,date,type` rows, including quoted commas and line breaks. It is not a transaction store. |
+| `JdbcExpenseRepository.java` | The transaction store. Creates an `expenses` table if needed, loads records ordered by ID, and writes the current list inside a database transaction. MySQL Connector/J is in `lib/`. |
 | `TrackerSettingsStore.java` | Separate persistence for the web app's profile map, category-budget map, and savings-goal list. It loads and saves Java-serialized data in `data/tracker-settings.bin`; it does not use the expense repository. |
 | `SavingsGoal.java` | Serializable goal model used by `TrackerSettingsStore`. Validates the target and saved amount, tracks completion, and accepts contributions. |
 
@@ -109,10 +108,10 @@ All Java source files are in the `com.studentexpensetracker` package.
 
 ## Local data and storage selection
 
-- `data/expenses.csv` stores transactions when no JDBC URL is configured. The CSV repository creates the parent folder and writes its header when saving.
+- Transactions are stored in MySQL. The console requires `EXPENSE_JDBC_URL` and will not start with a CSV fallback.
 - `data/tracker-settings.bin` stores the profile, budgets, and goals through Java object serialization. The frontend's “Export settings” action downloads a separate JSON snapshot; it does not change the backend's `.bin` storage format.
-- `EXPENSE_JDBC_URL` selects `JdbcExpenseRepository` when it is set to a non-empty value. `EXPENSE_JDBC_USER` and `EXPENSE_JDBC_PASSWORD` are optional credentials. The profile, budgets, and goals remain in the local settings file even when transaction storage uses JDBC.
-- MySQL Connector/J 26.10.0 is in `lib/mysql-connector-j-26.10.0.jar`. Include it on the runtime classpath with `java -cp ".\out;.\lib\*" com.studentexpensetracker.Main` from the repository root. For another database, supply that database's driver separately. Without `EXPENSE_JDBC_URL`, the app continues to use the CSV file. Switching storage does not migrate existing CSV rows into the database.
+- `EXPENSE_JDBC_URL` is required by `Main`; `EXPENSE_JDBC_USER` and `EXPENSE_JDBC_PASSWORD` provide optional credentials. The profile, budgets, and goals remain in the local settings file.
+- MySQL Connector/J 26.10.0 is in `lib/mysql-connector-j-26.10.0.jar`. Include it on the runtime classpath with `java -cp ".\out;.\lib\*" com.studentexpensetracker.Main` from the repository root. For another database, supply that database's driver separately. Use menu option 9 to import CSV rows into JDBC and option 8 to export the current JDBC rows to CSV.
 - For MySQL, create the database first, add MySQL Connector/J's JAR to `lib`, and set `EXPENSE_JDBC_URL` to `jdbc:mysql://localhost:3306/campuscash` along with `EXPENSE_JDBC_USER` and `EXPENSE_JDBC_PASSWORD`. Menu option 12 accepts SQL statements and uses JDBC `Statement.execute()` so it can display result sets or affected-row counts. After a statement, the app reloads transactions from the `expenses` table.
 - You can put those three settings in a `.env` file in the repository root; copy `.env.example` and change the username/password. The app reads `.env` at startup, with process environment variables taking precedence. `.env` is ignored by Git so local credentials are not added to commits.
 - Data paths are relative to the process's current working directory. Start the Java process from this repository's root so it uses this repository's `data/` directory.
@@ -138,12 +137,12 @@ npm ci
 npm run dev
 ```
 
-Open the Vite URL shown in the terminal, normally `http://localhost:5173`. On first launch, the app presents onboarding; you can complete it or skip it. Transaction and settings data are saved locally under `data/`.
+Open the Vite URL shown in the terminal, normally `http://localhost:5173`. On first launch, the app presents onboarding; you can complete it or skip it. Settings are saved under `data/`; transactions use the configured JDBC database.
 
 To use the console interface instead, stop the API process and run this from the repository root after compiling:
 
 ```powershell
-java -cp .\out com.studentexpensetracker.Main
+java -cp ".\out;.\lib\*" com.studentexpensetracker.Main
 ```
 
 The console and API are alternative entry points. Run only one process at a time against the same expense store: each process keeps its own in-memory transaction list and saves the full list.

@@ -5,11 +5,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
-import java.util.Set;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,16 +23,14 @@ public final class Main {
         try {
             Map<String, String> dotEnv = readDotEnv();
             String jdbcUrl = configuredValue("EXPENSE_JDBC_URL", dotEnv);
-            if (jdbcUrl != null && !jdbcUrl.trim().isEmpty()) {
-                repository = new JdbcExpenseRepository(
-                        jdbcUrl,
-                        configuredValue("EXPENSE_JDBC_USER", dotEnv),
-                        configuredValue("EXPENSE_JDBC_PASSWORD", dotEnv));
-                System.out.println("Storage: JDBC");
-            } else {
-                repository = new CsvExpenseRepository("data/expenses.csv");
-                System.out.println("Storage: data/expenses.csv");
+            if (jdbcUrl == null || jdbcUrl.trim().isEmpty()) {
+                throw new IllegalStateException("JDBC storage is required. Set EXPENSE_JDBC_URL in .env or the environment.");
             }
+            repository = new JdbcExpenseRepository(
+                    jdbcUrl,
+                    configuredValue("EXPENSE_JDBC_USER", dotEnv),
+                    configuredValue("EXPENSE_JDBC_PASSWORD", dotEnv));
+            System.out.println("Storage: JDBC");
             runMenu(new ExpenseService(repository), repository);
         } catch (Exception e) {
             System.out.println("Could not start/save the tracker: " + e.getMessage());
@@ -81,11 +77,8 @@ public final class Main {
     private static void runMenu(ExpenseService service, ExpenseRepository repository) {
         boolean running = true;
         while (running) {
-            String sqlOption = repository instanceof JdbcExpenseRepository
-                    ? "\n12 Run SQL statement"
-                    : "\n12 Run SQL statement (requires JDBC)";
             System.out.println("\n=== Student Expense Tracker ===\n1 Add expense/income\n2 List transactions\n3 Search\n4 Edit\n5 Delete\n6 Summary\n7 Sort transactions\n8 Export CSV\n9 Import CSV\n10 Concurrent report demo\n11 Java course concepts workshop"
-                    + sqlOption + "\n0 Exit");
+                    + "\n12 Run SQL statement\n0 Exit");
             int choice = readInt("Choose: ");
             switch (choice) {
                 case 1: add(service); break;
@@ -95,7 +88,7 @@ public final class Main {
                 case 5: delete(service); break;
                 case 6: summary(service); break;
                 case 7: sort(service); break;
-                case 8: exportCsv(service); break;
+                case 8: exportCsv(repository); break;
                 case 9: importCsv(service); break;
                 case 10: concurrentReport(service); break;
                 case 11: JavaConceptWorkshop.run(service.all()); break;
@@ -178,9 +171,19 @@ public final class Main {
         list(rows);
     }
 
-    private static void exportCsv(ExpenseService service) {
+    private static void exportCsv(ExpenseRepository repository) {
         String name = readText("Output CSV path: ");
-        try { new CsvExpenseRepository(name).save(service.all()); System.out.println("Exported " + service.all().size() + " rows."); }
+        try {
+            List<Expense> rows = repository.load();
+            Path output = Paths.get(name);
+            boolean folderRequested = name.endsWith("/") || name.endsWith("\\");
+            if (Files.isDirectory(output) || folderRequested) {
+                Files.createDirectories(output);
+                output = output.resolve("campuscash-export.csv");
+            }
+            new CsvExpenseRepository(output.toString()).save(rows);
+            System.out.println("Exported " + rows.size() + " JDBC rows to " + output.toAbsolutePath());
+        }
         catch (IOException e) { System.out.println("Export failed: " + e.getMessage()); }
     }
 
@@ -188,17 +191,7 @@ public final class Main {
         String name = readText("Input CSV path: ");
         try {
             List<Expense> incoming = new CsvExpenseRepository(name).load();
-            Set<String> known = new HashSet<>();
-            for (Expense expense : service.all()) known.add(makeDuplicateKey(expense));
-            int added = 0;
-            for (Expense expense : incoming) {
-                String key = makeDuplicateKey(expense);
-                if (!known.contains(key)) {
-                    service.add(expense.getTitle(), expense.getAmount(), expense.getCategory(), expense.getDate(), expense.getType());
-                    known.add(key);
-                    added++;
-                }
-            }
+            int added = service.importNew(incoming);
             System.out.println("Imported " + added + " new rows (duplicates skipped).");
         } catch (Exception e) { System.out.println("Import failed: " + e.getMessage()); }
     }
@@ -220,10 +213,6 @@ public final class Main {
         } catch (IOException e) {
             System.out.println("SQL ran, but transactions could not be reloaded: " + e.getMessage());
         }
-    }
-
-    private static String makeDuplicateKey(Expense expense) {
-        return expense.getType() + "|" + expense.getDate() + "|" + expense.getTitle() + "|" + expense.getAmount();
     }
 
     private static void concurrentReport(ExpenseService service) {

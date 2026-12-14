@@ -2,8 +2,10 @@ package com.studentexpensetracker;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /** Application methods for adding, editing, searching, and reporting records. */
@@ -29,6 +31,37 @@ public final class ExpenseService {
         save();
         return expense;
     }
+
+    /** Adds nonduplicate imported transactions in one repository save, assigning fresh IDs. */
+    public synchronized int importNew(List<Expense> incoming) throws IOException {
+        Set<String> known = new HashSet<>();
+        for (Expense expense : expenses) known.add(duplicateKey(expense));
+
+        List<Expense> added = new ArrayList<>();
+        long candidateId = nextId;
+        for (Expense source : incoming) {
+            String key = duplicateKey(source);
+            if (known.add(key)) {
+                added.add(createExpense(candidateId++, source.getTitle(), source.getAmount(), source.getCategory(),
+                        source.getDate(), source.getType()));
+            }
+        }
+        if (added.isEmpty()) return 0;
+
+        List<Expense> updated = new ArrayList<>(expenses);
+        updated.addAll(added);
+        repository.save(updated);
+        expenses.addAll(added);
+        nextId = candidateId;
+        return added.size();
+    }
+
+    private static String duplicateKey(Expense expense) {
+        return keyPart(expense.getType()) + keyPart(expense.getDate()) + keyPart(expense.getTitle())
+                + keyPart(MoneyTools.format(expense.getAmount())) + keyPart(expense.getCategory());
+    }
+
+    private static String keyPart(String value) { return value.length() + ":" + value; }
 
     private Expense createExpense(long id, String title, double amount, String category, String date, String type) {
         if ("Income".equalsIgnoreCase(type)) return new IncomeExpense(id, title, amount, category, date);
