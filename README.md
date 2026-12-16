@@ -1,6 +1,7 @@
 # Campus Cash
 
 Campus Cash is a student-focused expense tracker. It has a React web interface and a Java backend, plus a separate Java console interface. Both interfaces use the same transaction service and expense storage. The web app also supports a student profile, category budgets, and savings goals.
+hi
 
 ## What the application does
 
@@ -148,4 +149,3 @@ java -cp ".\out;.\lib\*" com.studentexpensetracker.Main
 The console and API are alternative entry points. Run only one process at a time against the same expense store: each process keeps its own in-memory transaction list and saves the full list.
 
 The frontend's connection error mentions .\run-api.ps1, but that script is not present in this repository; use the compile and start commands above.
-
