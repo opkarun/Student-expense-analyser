@@ -1,7 +1,7 @@
 # Campus Cash
 
 Campus Cash is a student-focused expense tracker. It has a React web interface and a Java backend, plus a separate Java console interface. Both interfaces use the same transaction service and expense storage. The web app also supports a student profile, category budgets, and savings goals.
-hi
+
 
 ## What the application does
 
