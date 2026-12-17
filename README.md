@@ -15,15 +15,9 @@ Campus Cash is a student-focused expense tracker. It has a React web interface a
 ## How the pieces fit together
 
 ```mermaid
-flowchart LR
-    subgraph Browser[React web app]
-        UI[App and page components]
-        State[React state and derived views]
-        UI --> State
-    end
 
     subgraph Java[Java application]
-        API[ApiServer<br/>HTTP and JSON]
+      
         Service[ExpenseService<br/>validation, IDs, reports]
         Domain[Expense / PersonalExpense / IncomeExpense]
         Repository[ExpenseRepository]
